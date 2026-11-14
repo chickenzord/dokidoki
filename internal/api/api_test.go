@@ -1521,6 +1521,7 @@ type mockComposeRunner struct {
 	downFn    func(ctx context.Context, path string, out io.Writer) error
 	restartFn func(ctx context.Context, path string, service string, out io.Writer) error
 	pullFn    func(ctx context.Context, path string, out io.Writer) error
+	configFn  func(ctx context.Context, path string, out io.Writer) error
 }
 
 func (m *mockComposeRunner) Up(ctx context.Context, path string, out io.Writer, extraArgs ...string) error {
@@ -1559,6 +1560,16 @@ func (m *mockComposeRunner) Pull(ctx context.Context, path string, out io.Writer
 	}
 	if out != nil {
 		_, _ = out.Write([]byte("pull streamed output\n"))
+	}
+	return nil
+}
+
+func (m *mockComposeRunner) Config(ctx context.Context, path string, out io.Writer) error {
+	if m.configFn != nil {
+		return m.configFn(ctx, path, out)
+	}
+	if out != nil {
+		_, _ = out.Write([]byte("config valid\n"))
 	}
 	return nil
 }

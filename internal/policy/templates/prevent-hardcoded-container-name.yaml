@@ -1,0 +1,15 @@
+id: prevent-hardcoded-container-name
+name: Disallow Hardcoded Container Names
+description: Hardcoded container_name prevents scaling and causes conflicts when deploying multiple instances.
+enabled: true
+order: 40
+severity: warn
+target: "$.services.*"
+conditions:
+  - path: container_name
+    operator: not_exists
+    message: Hardcoded container_name should not be used
+fix:
+  action: delete
+  patch:
+    container_name: ""

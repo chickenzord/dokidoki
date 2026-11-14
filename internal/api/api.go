@@ -14,6 +14,7 @@ import (
 	"github.com/chickenzord/dokidoki/internal/compose"
 	"github.com/chickenzord/dokidoki/internal/config"
 	"github.com/chickenzord/dokidoki/internal/docker"
+	"github.com/chickenzord/dokidoki/internal/policy"
 	"github.com/chickenzord/dokidoki/internal/stack"
 	"github.com/chickenzord/dokidoki/internal/task"
 	"github.com/chickenzord/dokidoki/web"
@@ -25,11 +26,12 @@ import (
 // Server holds dependencies for the REST API.
 type Server struct {
 	cfg             *config.Config
-	dockerCli       docker.Client
-	stackSvc        StackService
-	clusterSvc      ClusterService
-	taskRunner      TaskRunner
-	stacksDir       string
+	dockerCli        docker.Client
+	stackSvc         StackService
+	clusterSvc       ClusterService
+	taskRunner       TaskRunner
+	policyStore      PolicyStore
+	stacksDir        string
 	selfContainerID string
 	webUI           http.Handler
 	sessionMgr      *SessionManager
@@ -49,6 +51,10 @@ func NewServer(cfg *config.Config, dockerCli docker.Client, stackSvc StackServic
 	if stackSvc == nil {
 		stackSvc = stack.NewService(stack.NewScanner(cfg.StacksDir), dockerCli, selfContainerID, stack.WithTaskRunner(taskRunner))
 	}
+	var policyStore PolicyStore
+	if cfg.PoliciesDir != "" {
+		policyStore = policy.NewStore(cfg.PoliciesDir)
+	}
 	sessionMgr := NewSessionManager(cfg.ClusterToken)
 	loginRateLimiter := NewLoginRateLimiter(5, 1*time.Minute)
 	return &Server{
@@ -57,6 +63,7 @@ func NewServer(cfg *config.Config, dockerCli docker.Client, stackSvc StackServic
 		stackSvc:         stackSvc,
 		clusterSvc:       clusterSvc,
 		taskRunner:       taskRunner,
+		policyStore:      policyStore,
 		stacksDir:        cfg.StacksDir,
 		selfContainerID:  selfContainerID,
 		sessionMgr:       sessionMgr,
@@ -67,6 +74,12 @@ func NewServer(cfg *config.Config, dockerCli docker.Client, stackSvc StackServic
 // WithTaskRunner overrides the default TaskRunner.
 func (s *Server) WithTaskRunner(tr TaskRunner) *Server {
 	s.taskRunner = tr
+	return s
+}
+
+// WithPolicyStore overrides the default PolicyStore.
+func (s *Server) WithPolicyStore(ps PolicyStore) *Server {
+	s.policyStore = ps
 	return s
 }
 
@@ -241,6 +254,13 @@ func (s *Server) Routes() http.Handler {
 				// Host routes
 				r.Get("/host", s.handleHostInfo)
 
+				// Policy routes
+				r.Get("/policies", s.handleListPolicies)
+				r.Get("/policies/{id}", s.handleGetPolicy)
+				r.Post("/policy/review", s.handleReviewPolicy)
+				r.Post("/policy/apply", s.handleApplyPolicy)
+				r.Post("/compose/validate", s.handleValidateCompose)
+
 				// Cluster discovery (read-only node queries remain accessible to users)
 				r.Get("/nodes", s.handleListNodes)
 				r.Get("/nodes/{id}", s.handleGetNode)
@@ -254,6 +274,11 @@ func (s *Server) Routes() http.Handler {
 					r.Post("/containers/{id}/restart", s.handleRestartContainer)
 					r.Post("/containers/{id}/start", s.handleStartContainer)
 					r.Post("/containers/{id}/stop", s.handleStopContainer)
+
+					// Policy mutations
+					r.Post("/policies", s.handleCreatePolicy)
+					r.Put("/policies/{id}", s.handleUpdatePolicy)
+					r.Delete("/policies/{id}", s.handleDeletePolicy)
 				})
 			})
 
@@ -291,6 +316,20 @@ func (s *Server) Routes() http.Handler {
 			r.Get("/volumes/{id}", s.handleGetVolume)
 			r.Get("/images", s.handleListImages)
 			r.Get("/images/{id}", s.handleGetImage)
+
+			// Policy routes under /api
+			r.Get("/policies", s.handleListPolicies)
+			r.Get("/policies/{id}", s.handleGetPolicy)
+			r.Post("/policy/review", s.handleReviewPolicy)
+			r.Post("/policy/apply", s.handleApplyPolicy)
+			r.Post("/compose/validate", s.handleValidateCompose)
+
+			r.Group(func(r chi.Router) {
+				r.Use(s.readOnlyMiddleware)
+				r.Post("/policies", s.handleCreatePolicy)
+				r.Put("/policies/{id}", s.handleUpdatePolicy)
+				r.Delete("/policies/{id}", s.handleDeletePolicy)
+			})
 		})
 		r.Get("/events", s.handleDockerEvents)
 	})

@@ -1,0 +1,26 @@
+id: log-rotation
+name: Require Log Rotation
+description: Ensure services configure json-file logging with max-size and max-file rotation limits.
+enabled: true
+order: 10
+severity: warn
+target: "$.services.*"
+conditions:
+  - path: logging.driver
+    operator: equals
+    value: json-file
+    message: Logging driver should be json-file
+  - path: logging.options.max-size
+    operator: exists
+    message: Log rotation max-size option is required
+  - path: logging.options.max-file
+    operator: exists
+    message: Log rotation max-file option is required
+fix:
+  action: merge
+  patch:
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

@@ -20,6 +20,8 @@ import {
   ClusterImagesResult,
   DockerNetwork,
   DockerVolume,
+  PolicyListResponse,
+  PolicyRule,
 } from '../types';
 
 export function getNodeEndpoint(node: Node): string {
@@ -535,5 +537,50 @@ export function useImageDetailQuery(hostEndpoint: string, imageId: string, enabl
     queryFn: () => api.getImage(imageId, hostEndpoint),
     enabled: Boolean(imageId) && enabled,
     refetchInterval: 10000,
+  });
+}
+
+// --- Policies Queries & Mutations ---
+
+export function usePoliciesQuery(customEndpoint?: string) {
+  return useQuery<PolicyListResponse>({
+    queryKey: ['policies', customEndpoint || 'default'],
+    queryFn: () => api.getPolicies(customEndpoint),
+    refetchInterval: 15000,
+  });
+}
+
+export function useCreatePolicyMutation(customEndpoint?: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (ruleOrTemplate: Partial<PolicyRule> & { template_id?: string }) =>
+      api.createPolicy(ruleOrTemplate, customEndpoint),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['policies'] });
+      queryClient.invalidateQueries({ queryKey: ['stack-policy-review'] });
+    },
+  });
+}
+
+export function useUpdatePolicyMutation(customEndpoint?: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, rule }: { id: string; rule: Partial<PolicyRule> }) =>
+      api.updatePolicy(id, rule, customEndpoint),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['policies'] });
+      queryClient.invalidateQueries({ queryKey: ['stack-policy-review'] });
+    },
+  });
+}
+
+export function useDeletePolicyMutation(customEndpoint?: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.deletePolicy(id, customEndpoint),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['policies'] });
+      queryClient.invalidateQueries({ queryKey: ['stack-policy-review'] });
+    },
   });
 }

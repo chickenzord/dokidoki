@@ -7,10 +7,20 @@ import (
 
 	"github.com/chickenzord/dokidoki/internal/cluster"
 	"github.com/chickenzord/dokidoki/internal/docker"
+	"github.com/chickenzord/dokidoki/internal/policy"
 	"github.com/chickenzord/dokidoki/internal/stack"
 	"github.com/chickenzord/dokidoki/internal/task"
 	"github.com/docker/docker/api/types/container"
 )
+
+// PolicyStore defines the policy storage operations needed by the API.
+type PolicyStore interface {
+	ListRules() ([]policy.Rule, error)
+	GetRule(id string) (*policy.Rule, error)
+	SaveRule(rule policy.Rule) error
+	DeleteRule(id string) error
+	ToggleRule(id string, enabled *bool) (*policy.Rule, error)
+}
 
 // TaskRunner defines the task runner methods needed by the API.
 type TaskRunner interface {
@@ -41,6 +51,7 @@ type StackService interface {
 	ComposeDown(ctx context.Context, stackName string, out io.Writer) (*stack.OperationResult, error)
 	ComposeRestart(ctx context.Context, stackName string, service string, out io.Writer) (*stack.OperationResult, error)
 	ComposePull(ctx context.Context, stackName string, out io.Writer) (*stack.OperationResult, error)
+	ValidateComposeContent(ctx context.Context, content string) error
 	ContainerLogs(ctx context.Context, id string, options container.LogsOptions) (io.ReadCloser, error)
 }
 

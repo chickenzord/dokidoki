@@ -1245,3 +1245,49 @@ func (s *Service) ComposePull(ctx context.Context, stackName string, out io.Writ
 		Output:  buf.String(),
 	}, nil
 }
+
+// ValidateComposeContent validates raw compose YAML content using YAML parsing and docker compose config.
+func (s *Service) ValidateComposeContent(ctx context.Context, content string) error {
+	trimmed := strings.TrimSpace(content)
+	if trimmed == "" {
+		return fmt.Errorf("compose content is empty")
+	}
+
+	// 1. Basic YAML syntax & top-level structure check
+	var doc struct {
+		Services map[string]any `yaml:"services"`
+	}
+	if err := yaml.Unmarshal([]byte(content), &doc); err != nil {
+		return fmt.Errorf("YAML syntax error: %w", err)
+	}
+	if len(doc.Services) == 0 {
+		return fmt.Errorf("compose file must define at least one service under 'services'")
+	}
+
+	// 2. Validate using docker compose config -q with a temp file
+	tmpFile, err := os.CreateTemp("", "dokidoki-compose-val-*.yaml")
+	if err != nil {
+		return nil // skip CLI validation if temp file creation fails
+	}
+	defer os.Remove(tmpFile.Name())
+
+	if _, err := tmpFile.WriteString(content); err != nil {
+		_ = tmpFile.Close()
+		return nil
+	}
+	_ = tmpFile.Close()
+
+	var buf bytes.Buffer
+	runner := s.getComposeRunner()
+	if err := runner.Config(ctx, tmpFile.Name(), &buf); err != nil {
+		output := strings.TrimSpace(buf.String())
+		if output != "" {
+			// Strip temp file name from error output for cleaner message
+			cleanOutput := strings.ReplaceAll(output, tmpFile.Name(), "compose.yaml")
+			return fmt.Errorf("%s", cleanOutput)
+		}
+		return err
+	}
+
+	return nil
+}

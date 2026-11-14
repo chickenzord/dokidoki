@@ -12,6 +12,7 @@ import {
   Search,
   X,
   Activity,
+  Shield,
 } from 'lucide-react';
 import { Node } from '../types';
 import {
@@ -21,6 +22,7 @@ import {
   useClusterNetworksQuery,
   useClusterVolumesQuery,
   useClusterImagesQuery,
+  usePoliciesQuery,
 } from '../hooks/useClusterData';
 import { Input } from './ui/input';
 import { ScrollArea } from './ui/scroll-area';
@@ -54,12 +56,14 @@ export const TreeSidebar: React.FC<TreeSidebarProps> = ({ onItemClick }) => {
   const { data: networksData } = useClusterNetworksQuery();
   const { data: volumesData } = useClusterVolumesQuery();
   const { data: imagesData } = useClusterImagesQuery();
+  const { data: policiesData } = usePoliciesQuery();
 
   const stacks = stacksData?.items ?? [];
   const containers = containersData?.items ?? [];
   const networks = networksData?.items ?? [];
   const volumes = volumesData?.items ?? [];
   const images = imagesData?.items ?? [];
+  const policies = policiesData?.rules ?? [];
 
   // Group stacks & containers by node
   const nodeDataMap = useMemo(() => {
@@ -359,6 +363,28 @@ export const TreeSidebar: React.FC<TreeSidebarProps> = ({ onItemClick }) => {
                       </div>
                       <span className="text-[10px] text-emerald-400 font-mono">
                         live
+                      </span>
+                    </Link>
+                  )}
+
+                  {/* Policies */}
+                  {(!query || 'policies'.includes(query) || 'rules'.includes(query)) && (
+                    <Link
+                      to="/policies"
+                      onClick={onItemClick}
+                      data-sidebar-active={isExactActive('/policies')}
+                      className={`group flex items-center justify-between px-2.5 py-1.5 rounded-md transition-colors ${
+                        isExactActive('/policies')
+                          ? resourceTheme.policy.activeBg
+                          : 'text-slate-300 hover:bg-slate-900 hover:text-white'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Shield className={`w-3.5 h-3.5 flex-shrink-0 ${resourceTheme.policy.icon}`} />
+                        <span className="truncate">Policies</span>
+                      </div>
+                      <span className="text-[10px] text-slate-400 font-mono">
+                        {policies.length}
                       </span>
                     </Link>
                   )}

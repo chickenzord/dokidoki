@@ -9,6 +9,7 @@ import (
 
 	"github.com/chickenzord/dokidoki/internal/stack"
 	"github.com/go-chi/chi/v5"
+	"gopkg.in/yaml.v3"
 )
 
 // handleListStacks handles GET /api/v1/stacks.
@@ -422,5 +423,55 @@ func (s *Server) handleComposePull(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, res)
+}
+
+type validateComposeRequest struct {
+	ComposeYAML string `json:"compose_yaml"`
+}
+
+type validateComposeResponse struct {
+	Valid bool   `json:"valid"`
+	Error string `json:"error,omitempty"`
+}
+
+// handleValidateCompose handles POST /api/compose/validate and POST /api/v1/compose/validate.
+func (s *Server) handleValidateCompose(w http.ResponseWriter, r *http.Request) {
+	var req validateComposeRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body: "+err.Error())
+		return
+	}
+
+	if strings.TrimSpace(req.ComposeYAML) == "" {
+		writeJSON(w, http.StatusOK, validateComposeResponse{
+			Valid: false,
+			Error: "compose configuration is empty",
+		})
+		return
+	}
+
+	if s.stackSvc == nil {
+		// Fallback: validate YAML syntax directly
+		var tmp any
+		if err := yaml.Unmarshal([]byte(req.ComposeYAML), &tmp); err != nil {
+			writeJSON(w, http.StatusOK, validateComposeResponse{
+				Valid: false,
+				Error: "YAML syntax error: " + err.Error(),
+			})
+			return
+		}
+		writeJSON(w, http.StatusOK, validateComposeResponse{Valid: true})
+		return
+	}
+
+	if err := s.stackSvc.ValidateComposeContent(r.Context(), req.ComposeYAML); err != nil {
+		writeJSON(w, http.StatusOK, validateComposeResponse{
+			Valid: false,
+			Error: err.Error(),
+		})
+		return
+	}
+
+	writeJSON(w, http.StatusOK, validateComposeResponse{Valid: true})
 }
 

@@ -45,6 +45,7 @@ type Runner interface {
 	Down(ctx context.Context, composePath string, out io.Writer) error
 	Restart(ctx context.Context, composePath string, service string, out io.Writer) error
 	Pull(ctx context.Context, composePath string, out io.Writer) error
+	Config(ctx context.Context, composePath string, out io.Writer) error
 }
 
 // CommandRunner executes compose commands via a fixed CLI binary.
@@ -230,6 +231,11 @@ func (r *CommandRunner) Pull(ctx context.Context, composePath string, out io.Wri
 	return r.run(ctx, composePath, out, "pull")
 }
 
+// Config runs `config -q` on the specified compose file to validate compose syntax and schema.
+func (r *CommandRunner) Config(ctx context.Context, composePath string, out io.Writer) error {
+	return r.run(ctx, composePath, out, "config", "-q")
+}
+
 // MultiVersionRunner dynamically resolves the compose binary per operation.
 type MultiVersionRunner struct {
 	mgr        *Manager
@@ -300,4 +306,9 @@ func (r *MultiVersionRunner) Restart(ctx context.Context, composePath string, se
 // Pull runs `pull` dynamically resolving the compose binary.
 func (r *MultiVersionRunner) Pull(ctx context.Context, composePath string, out io.Writer) error {
 	return r.run(ctx, composePath, out, "pull")
+}
+
+// Config runs `config -q` dynamically resolving the compose binary to validate compose file syntax and schema.
+func (r *MultiVersionRunner) Config(ctx context.Context, composePath string, out io.Writer) error {
+	return r.run(ctx, composePath, out, "config", "-q")
 }

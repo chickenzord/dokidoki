@@ -1,0 +1,16 @@
+id: require-network
+name: Require Explicit Networks
+description: Services should connect to at least one explicitly configured network rather than default bridge.
+enabled: true
+order: 30
+severity: info
+target: "$.services.*"
+conditions:
+  - path: networks
+    operator: not_empty
+    message: Service should specify at least one network
+fix:
+  action: merge
+  patch:
+    networks:
+      - dokidoki-net

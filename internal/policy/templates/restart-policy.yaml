@@ -1,0 +1,16 @@
+id: restart-policy
+name: Ensure Restart Policy
+description: Containers must define an automatic restart policy (unless-stopped or always).
+enabled: true
+order: 20
+severity: error
+target: "$.services.*"
+conditions:
+  - path: restart
+    operator: matches
+    value: "^(always|unless-stopped|on-failure)$"
+    message: Container restart policy must be always, unless-stopped, or on-failure
+fix:
+  action: merge
+  patch:
+    restart: unless-stopped

@@ -15,6 +15,7 @@ const (
 	DefaultBind             = "0.0.0.0"
 	DefaultPort             = 8080
 	DefaultStacksDir        = "/opt/stacks"
+	DefaultPoliciesDir      = "/opt/stacks/.dokidoki/policies"
 	DefaultDockerComposeBin = "docker-compose"
 	DefaultComposeMode      = "auto"
 	DefaultComposeVersion   = "auto"
@@ -28,6 +29,7 @@ type Config struct {
 	Bind             string
 	Port             int
 	StacksDir        string
+	PoliciesDir      string
 	DockerHost       string
 	DockerComposeBin string
 	ComposeMode      string
@@ -62,6 +64,7 @@ func DefaultConfig() *Config {
 		Bind:             DefaultBind,
 		Port:             DefaultPort,
 		StacksDir:        DefaultStacksDir,
+		PoliciesDir:      filepath.Join(DefaultStacksDir, ".dokidoki", "policies"),
 		DockerComposeBin: DefaultDockerComposeBin,
 		ComposeMode:      DefaultComposeMode,
 		ComposeVersion:   DefaultComposeVersion,
@@ -107,6 +110,10 @@ func LoadFrom(args []string, environ []string) (*Config, error) {
 	if val, ok := envMap["DOKIDOKI_STACKS_DIR"]; ok && val != "" {
 		cfg.StacksDir = val
 		cfg.ComposeCacheDir = filepath.Join(cfg.StacksDir, ".dokidoki", "bin")
+		cfg.PoliciesDir = filepath.Join(cfg.StacksDir, ".dokidoki", "policies")
+	}
+	if val, ok := envMap["DOKIDOKI_POLICIES_DIR"]; ok && strings.TrimSpace(val) != "" {
+		cfg.PoliciesDir = strings.TrimSpace(val)
 	}
 
 	// Load auth.json if present
@@ -201,6 +208,7 @@ func LoadFrom(args []string, environ []string) (*Config, error) {
 	fs.StringVar(&cfg.Bind, "bind", cfg.Bind, "Address to bind HTTP server to")
 	fs.IntVar(&cfg.Port, "port", cfg.Port, "Port to listen on")
 	fs.StringVar(&cfg.StacksDir, "stacks-dir", cfg.StacksDir, "Directory containing stack definitions")
+	fs.StringVar(&cfg.PoliciesDir, "policies-dir", cfg.PoliciesDir, "Directory containing policy rules")
 	fs.StringVar(&cfg.DockerHost, "docker-host", cfg.DockerHost, "Docker daemon host URL")
 	fs.StringVar(&cfg.DockerComposeBin, "docker-compose-bin", cfg.DockerComposeBin, "Docker compose binary or command")
 	fs.StringVar(&cfg.ComposeMode, "compose-mode", cfg.ComposeMode, "Compose binary resolution mode (auto, bundled, pinned)")

@@ -344,3 +344,81 @@ export interface DockerEvent {
   hostId?: string;
   hostName?: string;
 }
+
+// --- Policy Types ---
+
+export type PolicySeverity = 'info' | 'warn' | 'error';
+
+export interface PolicyCondition {
+  path: string;
+  operator: string;
+  value?: unknown;
+  message: string;
+}
+
+export interface PolicyScopeInclude {
+  stacks?: string[];
+  services?: string[];
+}
+
+export interface PolicyScopeExclude {
+  stacks?: string[];
+  services?: string[];
+  labels?: Record<string, string>;
+}
+
+export interface PolicyFix {
+  action: 'merge' | 'set' | 'delete';
+  patch?: Record<string, unknown>;
+}
+
+export interface PolicyRule {
+  id: string;
+  name: string;
+  description: string;
+  enabled: boolean;
+  order: number;
+  severity: PolicySeverity;
+  target: string;
+  include?: PolicyScopeInclude;
+  exclude?: PolicyScopeExclude;
+  conditions: PolicyCondition[];
+  fix?: PolicyFix;
+}
+
+export interface PolicyTemplate {
+  id: string;
+  name: string;
+  description: string;
+  severity: PolicySeverity;
+  rule: PolicyRule;
+}
+
+export interface PolicyListResponse {
+  rules: PolicyRule[];
+  templates: PolicyTemplate[];
+}
+
+export interface PolicyFinding {
+  rule_id: string;
+  rule_name: string;
+  severity: PolicySeverity;
+  message: string;
+  target: string;
+  service_name: string;
+  line: number;
+  column: number;
+  can_fix: boolean;
+  patch_preview?: string;
+}
+
+export interface PolicyReviewResult {
+  stack_name?: string;
+  findings: PolicyFinding[];
+  passed?: boolean;
+}
+
+export interface PolicyReviewRequest {
+  stack_name?: string;
+  compose_yaml: string;
+}

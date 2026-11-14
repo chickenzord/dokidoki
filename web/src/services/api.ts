@@ -15,6 +15,9 @@ import {
   DockerNetwork,
   DockerVolume,
   DockerImage,
+  PolicyRule,
+  PolicyListResponse,
+  PolicyReviewResult,
 } from '../types';
 
 export interface RequestOptions extends RequestInit {
@@ -479,6 +482,106 @@ class ApiService {
   public getEventsEventSource(customEndpoint?: string): EventSource {
     const url = this.resolveUrl('/api/v1/events', customEndpoint);
     return new EventSource(url);
+  }
+
+  // --- Policies ---
+  public async getPolicies(customEndpoint?: string, options?: RequestOptions): Promise<PolicyListResponse> {
+    return this.request<PolicyListResponse>('/api/policies', { method: 'GET', ...options }, customEndpoint);
+  }
+
+  public async getPolicy(id: string, customEndpoint?: string, options?: RequestOptions): Promise<PolicyRule> {
+    return this.request<PolicyRule>(`/api/policies/${encodeURIComponent(id)}`, { method: 'GET', ...options }, customEndpoint);
+  }
+
+  public async createPolicy(
+    ruleOrTemplate: Partial<PolicyRule> & { template_id?: string },
+    customEndpoint?: string,
+    options?: RequestOptions
+  ): Promise<PolicyRule> {
+    return this.request<PolicyRule>(
+      '/api/policies',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(ruleOrTemplate),
+        ...options,
+      },
+      customEndpoint
+    );
+  }
+
+  public async updatePolicy(
+    id: string,
+    rule: Partial<PolicyRule>,
+    customEndpoint?: string,
+    options?: RequestOptions
+  ): Promise<PolicyRule> {
+    return this.request<PolicyRule>(
+      `/api/policies/${encodeURIComponent(id)}`,
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(rule),
+        ...options,
+      },
+      customEndpoint
+    );
+  }
+
+  public async deletePolicy(id: string, customEndpoint?: string, options?: RequestOptions): Promise<{ status: string; id: string }> {
+    return this.request<{ status: string; id: string }>(
+      `/api/policies/${encodeURIComponent(id)}`,
+      { method: 'DELETE', ...options },
+      customEndpoint
+    );
+  }
+
+  public async reviewPolicy(
+    req: { stack_name?: string; compose_yaml: string },
+    options?: RequestOptions
+  ): Promise<PolicyReviewResult> {
+    return this.request<PolicyReviewResult>(
+      `/api/policy/review`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(req),
+        ...options,
+      },
+      '' // local origin
+    );
+  }
+
+  public async applyPolicy(
+    req: { compose_yaml: string; rule_id: string; service_name?: string; target?: string },
+    options?: RequestOptions
+  ): Promise<{ patched_yaml: string; patch_snippet: string }> {
+    return this.request<{ patched_yaml: string; patch_snippet: string }>(
+      `/api/policy/apply`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(req),
+        ...options,
+      },
+      '' // local origin
+    );
+  }
+
+  public async validateCompose(
+    composeYaml: string,
+    options?: RequestOptions
+  ): Promise<{ valid: boolean; error?: string }> {
+    return this.request<{ valid: boolean; error?: string }>(
+      `/api/compose/validate`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ compose_yaml: composeYaml }),
+        ...options,
+      },
+      '' // local origin
+    );
   }
 }
 

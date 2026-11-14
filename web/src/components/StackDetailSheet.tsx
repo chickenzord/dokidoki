@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Link, useRouter } from '@tanstack/react-router';
 import { useQueryClient } from '@tanstack/react-query';
-import { ClusterStack, StackFilesResponse, ContainerSummary, CreateStackFile } from '../types';
+import { ClusterStack, StackFilesResponse, ContainerSummary, CreateStackFile, PolicyFinding, PolicyReviewResult } from '../types';
 import { useStackFilesQuery, useStackContainersQuery, useStackDetailQuery } from '../hooks/useClusterData';
+import { useQuery } from '@tanstack/react-query';
 import { api } from '../services/api';
 import { getHostForContainer } from '../lib/utils';
 import {
@@ -41,6 +42,10 @@ import {
   Undo2,
   CheckCircle2,
   ExternalLink,
+  Shield,
+  Wrench,
+  AlertOctagon,
+  Info,
 } from 'lucide-react';
 
 export interface StackDetailSheetProps {
@@ -76,8 +81,17 @@ export const StackDetailSheet: React.FC<StackDetailSheetProps> = ({
   const [addingFile, setAddingFile] = useState(false);
   const [newFileName, setNewFileName] = useState('');
 
+  // Compose Validation State
+  const [isValidatingCompose, setIsValidatingCompose] = useState(false);
+  const [composeValidationError, setComposeValidationError] = useState<string | null>(null);
+  const [composeValidationSuccess, setComposeValidationSuccess] = useState<boolean>(false);
+
   // Streaming operation state (isolated in OperationLogModal to prevent re-rendering large sheet on log chunks)
   const [activeOperation, setActiveOperation] = useState<OperationTask | null>(null);
+
+  // Policy tab and notification state
+  const [activeMainTab, setActiveMainTab] = useState<'overview' | 'policy'>('overview');
+  const [policyNotification, setPolicyNotification] = useState<string | null>(null);
 
   const hostEndpoint = initialStack?.hostEndpoint || '';
   const hostAddress = initialStack?.hostAddress || '';
@@ -125,6 +139,8 @@ export const StackDetailSheet: React.FC<StackDetailSheetProps> = ({
     setAddingFile(false);
     setNewFileName('');
     setActiveFileTab('');
+    setActiveMainTab('overview');
+    setPolicyNotification(null);
   }, [stack?.name, stack?.hostId, stack?.source, isOpen]);
 
   const handleLoadExternalFiles = async () => {
@@ -298,6 +314,36 @@ export const StackDetailSheet: React.FC<StackDetailSheetProps> = ({
     }
   };
 
+  const handleValidateCurrentCompose = async () => {
+    setComposeValidationError(null);
+    setComposeValidationSuccess(false);
+
+    const composeFileName = composeFileObj?.name || defaultFile || 'compose.yaml';
+    const content = editedFiles[composeFileName] !== undefined
+      ? editedFiles[composeFileName]
+      : (composeFileObj?.content || '');
+
+    if (!content.trim()) {
+      setComposeValidationError('Compose content is empty');
+      return;
+    }
+
+    setIsValidatingCompose(true);
+    try {
+      const res = await api.validateCompose(content);
+      if (res.valid) {
+        setComposeValidationSuccess(true);
+        setTimeout(() => setComposeValidationSuccess(false), 4000);
+      } else {
+        setComposeValidationError(res.error || 'Invalid compose specification');
+      }
+    } catch (err: any) {
+      setComposeValidationError(err.message || 'Validation failed');
+    } finally {
+      setIsValidatingCompose(false);
+    }
+  };
+
   const handleSaveStack = async () => {
     if (!stack || isExternal) return;
     setIsSaving(true);
@@ -352,6 +398,7 @@ export const StackDetailSheet: React.FC<StackDetailSheetProps> = ({
     queryClient.invalidateQueries({ queryKey: ['stack-detail', hostEndpoint, stackName] });
     queryClient.invalidateQueries({ queryKey: ['stack-containers', hostEndpoint, stackName] });
     queryClient.invalidateQueries({ queryKey: ['stack-files', hostEndpoint, stackName] });
+    queryClient.invalidateQueries({ queryKey: ['stack-policy-review', hostEndpoint, stackName] });
   };
 
   const handleComposeUp = () => {
@@ -418,6 +465,72 @@ export const StackDetailSheet: React.FC<StackDetailSheetProps> = ({
       action: (onChunk, dims) => api.composePull(stack.name, onChunk, hostEndpoint, dims),
       onSuccess: invalidateStackData,
     });
+  };
+
+  // Find compose file to get content for policy review
+  const composeFileObj = files.find((f) => f.isCompose);
+  const composeContent = composeFileObj
+    ? (editedFiles[composeFileObj.name] !== undefined ? editedFiles[composeFileObj.name] : composeFileObj.content || '')
+    : '';
+
+  // Query policy review
+  const {
+    data: policyReviewData,
+    isLoading: isLoadingPolicyReview,
+    isFetching: isFetchingPolicyReview,
+    refetch: refetchPolicyReview,
+  } = useQuery<PolicyReviewResult>({
+    queryKey: ['stack-policy-review', stackName, composeContent],
+    queryFn: () => api.reviewPolicy({ stack_name: stackName, compose_yaml: composeContent }),
+    enabled: Boolean(stackName) && isOpen,
+    staleTime: 0,
+  });
+
+  const findings = policyReviewData?.findings || [];
+  const findingCount = findings.length;
+
+  const handleApplyFinding = async (finding: PolicyFinding) => {
+    if (!stack || !finding.can_fix) return;
+    setPolicyNotification(null);
+
+    try {
+      const composeFileName = composeFileObj?.name || defaultFile || 'compose.yaml';
+      const currentComposeYaml = editedFiles[composeFileName] !== undefined
+        ? editedFiles[composeFileName]
+        : (composeFileObj?.content || '');
+
+      // Apply structured YAML AST merge via policy apply endpoint
+      const res = await api.applyPolicy({
+        compose_yaml: currentComposeYaml,
+        rule_id: finding.rule_id,
+        service_name: finding.service_name,
+        target: finding.target,
+      });
+
+      const newYaml = res.patched_yaml;
+
+      // Enter editing mode if not already
+      if (!isEditing) {
+        handleStartEditing(composeFileName);
+      }
+
+      // Update editor text buffer with patched YAML
+      setEditedFiles((prev) => ({
+        ...prev,
+        [composeFileName]: newYaml,
+      }));
+
+      // Switch to Overview & Files tab, ensure compose file is active tab
+      setActiveFileTab(composeFileName);
+      setActiveMainTab('overview');
+
+      const targetDesc = finding.service_name ? `service "${finding.service_name}"` : 'compose configuration';
+      setPolicyNotification(
+        `Applied recommendation for ${targetDesc} (Rule: ${finding.rule_name}). Review changes and save when ready.`
+      );
+    } catch (err: any) {
+      alert(`Failed to apply fix: ${err.message || 'Unknown error'}`);
+    }
   };
 
   if (!stack) return null;
@@ -635,6 +748,185 @@ export const StackDetailSheet: React.FC<StackDetailSheetProps> = ({
 
   const bodyContent = (
     <div className={isStandalonePage ? 'space-y-6 pt-6' : 'space-y-6 py-4'}>
+      {/* Top Main Navigation Tabs: Overview vs Policy */}
+      <div className="border-b border-slate-800 pb-2 flex items-center justify-between">
+        <div className="flex items-center gap-1 bg-slate-950/80 p-1 rounded-lg border border-slate-800/80">
+          <button
+            type="button"
+            onClick={() => setActiveMainTab('overview')}
+            className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors flex items-center gap-2 ${
+              activeMainTab === 'overview'
+                ? 'bg-slate-800 text-white shadow-sm'
+                : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900/60'
+            }`}
+          >
+            <Layers className="w-3.5 h-3.5" />
+            <span>Overview &amp; Files</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setActiveMainTab('policy');
+              refetchPolicyReview();
+            }}
+            className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors flex items-center gap-2 ${
+              activeMainTab === 'policy'
+                ? 'bg-slate-800 text-white shadow-sm'
+                : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900/60'
+            }`}
+          >
+            <Shield className="w-3.5 h-3.5 text-rose-400" />
+            <span>Policy</span>
+            {findingCount > 0 && (
+              <Badge
+                variant="outline"
+                className="ml-0.5 px-1.5 py-0 text-[10px] font-mono bg-rose-950/60 text-rose-300 border-rose-800/80"
+              >
+                {findingCount}
+              </Badge>
+            )}
+          </button>
+        </div>
+
+        {activeMainTab === 'policy' && (
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => refetchPolicyReview()}
+            disabled={isFetchingPolicyReview}
+            className="h-7 px-2 text-xs text-slate-400 hover:text-white"
+          >
+            <RotateCw className={`w-3.5 h-3.5 mr-1 ${isFetchingPolicyReview ? 'animate-spin text-rose-500' : ''}`} />
+            Re-evaluate
+          </Button>
+        )}
+      </div>
+
+      {/* Policy Notification Toast / Alert */}
+      {policyNotification && (
+        <div className="p-3 bg-emerald-950/40 border border-emerald-800/60 rounded-lg text-emerald-300 text-xs flex items-center justify-between gap-3 animate-in fade-in">
+          <div className="flex items-center gap-2 min-w-0">
+            <CheckCircle2 className="w-4 h-4 text-emerald-400 flex-shrink-0" />
+            <span>{policyNotification}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setPolicyNotification(null)}
+            className="text-emerald-400/80 hover:text-emerald-200 p-0.5"
+            aria-label="Dismiss"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {activeMainTab === 'policy' ? (
+        /* Policy Review Panel */
+        <div className="space-y-4">
+          <div className="flex items-center justify-between">
+            <div>
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+                <Shield className="w-3.5 h-3.5 text-rose-400" />
+                Policy Review Findings ({findingCount})
+              </h3>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                Evaluated against active policies. Automated recommendations can be applied directly to the Compose Editor.
+              </p>
+            </div>
+          </div>
+
+          {isLoadingPolicyReview ? (
+            <div className="p-12 text-center text-xs text-slate-400 flex flex-col items-center justify-center gap-2">
+              <Loader2 className="w-6 h-6 animate-spin text-rose-500" />
+              <span>Evaluating stack policy...</span>
+            </div>
+          ) : findingCount === 0 ? (
+            <div className="p-8 border border-emerald-900/40 bg-emerald-950/15 rounded-xl text-center space-y-2">
+              <div className="w-10 h-10 rounded-full bg-emerald-950/60 border border-emerald-800/60 flex items-center justify-center mx-auto text-emerald-400">
+                <CheckCircle2 className="w-5 h-5" />
+              </div>
+              <h4 className="text-sm font-semibold text-emerald-300">All Policy Checks Passed</h4>
+              <p className="text-xs text-slate-400 max-w-sm mx-auto">
+                No policy violations or recommendations detected in this stack&apos;s compose configuration.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {findings.map((f, idx) => {
+                return (
+                  <div
+                    key={`${f.rule_id}-${idx}`}
+                    className="p-4 rounded-xl border border-slate-800 bg-slate-950/60 space-y-3 hover:border-slate-700 transition-colors"
+                  >
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-xs font-semibold text-white">{f.rule_name}</span>
+                        {f.severity === 'error' ? (
+                          <Badge variant="outline" className="text-[10px] bg-rose-950/50 text-rose-300 border-rose-800/60 uppercase font-mono flex items-center gap-1">
+                            <AlertOctagon className="w-2.5 h-2.5 text-rose-400" />
+                            Error
+                          </Badge>
+                        ) : f.severity === 'warn' ? (
+                          <Badge variant="outline" className="text-[10px] bg-amber-950/50 text-amber-300 border-amber-800/60 uppercase font-mono flex items-center gap-1">
+                            <AlertTriangle className="w-2.5 h-2.5 text-amber-400" />
+                            Warn
+                          </Badge>
+                        ) : (
+                          <Badge variant="outline" className="text-[10px] bg-blue-950/50 text-blue-300 border-blue-800/60 uppercase font-mono flex items-center gap-1">
+                            <Info className="w-2.5 h-2.5 text-blue-400" />
+                            Info
+                          </Badge>
+                        )}
+
+                        {f.service_name && (
+                          <Badge variant="outline" className="text-[10px] font-mono bg-slate-900 text-slate-300 border-slate-800">
+                            Service: {f.service_name}
+                          </Badge>
+                        )}
+
+                        {f.line > 0 && (
+                          <span className="text-[10px] font-mono text-slate-500">
+                            Line {f.line}{f.column > 0 ? `:${f.column}` : ''}
+                          </span>
+                        )}
+                      </div>
+
+                      {f.can_fix && !isReadOnly && !isExternal && (
+                        <Button
+                          size="sm"
+                          onClick={() => handleApplyFinding(f)}
+                          className="h-7 text-xs bg-rose-600 hover:bg-rose-500 text-white font-medium flex items-center gap-1.5 shadow-sm"
+                        >
+                          <Wrench className="w-3 h-3" />
+                          Apply to Editor
+                        </Button>
+                      )}
+                    </div>
+
+                    <p className="text-xs text-slate-300 leading-relaxed">
+                      {f.message}
+                    </p>
+
+                    {f.patch_preview && (
+                      <div className="space-y-1">
+                        <div className="text-[10px] font-mono text-slate-500 uppercase tracking-wider">
+                          Proposed Configuration Patch
+                        </div>
+                        <div className="border border-slate-800/80 rounded-md bg-slate-950 p-2.5 font-mono text-[11px] text-emerald-300 overflow-x-auto whitespace-pre leading-relaxed">
+                          {f.patch_preview}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      ) : (
+        /* Overview & Files Panel */
+        <>
             {/* Section 1: Containers Table */}
             <div className="space-y-2.5">
               <div className="flex items-center justify-between">
@@ -826,6 +1118,22 @@ export const StackDetailSheet: React.FC<StackDetailSheetProps> = ({
                     <div className="flex items-center gap-2">
                       <Button
                         size="sm"
+                        variant="outline"
+                        onClick={handleValidateCurrentCompose}
+                        disabled={isValidatingCompose || isSaving}
+                        className="h-7 text-xs bg-slate-900 hover:bg-slate-800 text-slate-300 border-slate-700 transition-colors flex items-center gap-1.5"
+                      >
+                        {isValidatingCompose ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin text-rose-500" />
+                        ) : composeValidationSuccess ? (
+                          <Check className="w-3.5 h-3.5 text-emerald-400" />
+                        ) : (
+                          <CheckCircle2 className="w-3.5 h-3.5 text-slate-400" />
+                        )}
+                        <span>{composeValidationSuccess ? 'Valid' : 'Validate'}</span>
+                      </Button>
+                      <Button
+                        size="sm"
                         variant="ghost"
                         onClick={handleCancelEditing}
                         disabled={isSaving}
@@ -858,6 +1166,22 @@ export const StackDetailSheet: React.FC<StackDetailSheetProps> = ({
               </div>
 
               {/* Status alerts */}
+              {composeValidationError && (
+                <div className="p-3 bg-amber-950/40 border border-amber-800/60 rounded-lg text-amber-300 text-xs flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <AlertTriangle className="w-4 h-4 text-amber-400 flex-shrink-0" />
+                    <span className="font-mono break-all">{composeValidationError}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setComposeValidationError(null)}
+                    className="text-amber-400/80 hover:text-amber-200 p-0.5"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+
               {saveError && (
                 <div className="p-3 bg-rose-950/40 border border-rose-800/60 rounded-lg text-rose-300 text-xs flex items-center gap-2">
                   <AlertCircle className="w-4 h-4 text-rose-400 flex-shrink-0" />
@@ -1176,7 +1500,9 @@ export const StackDetailSheet: React.FC<StackDetailSheetProps> = ({
                 </Tabs>
               )}
             </div>
-          </div>
+        </>
+      )}
+    </div>
   );
 
   const mainView = isStandalonePage ? (

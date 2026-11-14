@@ -1,0 +1,15 @@
+id: enforce-container-name
+name: Enforce Explicit Container Name
+description: Services should specify an explicit container_name for predictable host container identification.
+enabled: true
+order: 40
+severity: info
+target: "$.services.*"
+conditions:
+  - path: container_name
+    operator: exists
+    message: container_name must be explicitly set
+fix:
+  action: merge
+  patch:
+    container_name: "app"

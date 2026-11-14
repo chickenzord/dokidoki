@@ -18,6 +18,7 @@ import { ClusterNetworksView } from './components/ClusterNetworksView';
 import { ClusterVolumesView } from './components/ClusterVolumesView';
 import { ClusterImagesView } from './components/ClusterImagesView';
 import { EventsView } from './components/EventsView';
+import { PoliciesView } from './components/PoliciesView';
 import { NodeDetailView } from './pages/NodeDetailView';
 import { NodeStackDetailRouteComponent } from './pages/NodeStackDetailRouteComponent';
 import { NodeContainerDetailRouteComponent } from './pages/NodeContainerDetailRouteComponent';
@@ -391,6 +392,17 @@ function EventsRouteComponent() {
   return <EventsView selectedHostId={effectiveHost} />;
 }
 
+const policiesRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/policies',
+  component: PoliciesRouteComponent,
+});
+
+function PoliciesRouteComponent() {
+  useDocumentTitle('Policies');
+  return <PoliciesView />;
+}
+
 // Node-scoped route 1: /nodes/$nodeId
 const nodeDetailRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -613,6 +625,7 @@ const routeTree = rootRoute.addChildren([
   volumesRoute,
   imagesRoute,
   eventsRoute,
+  policiesRoute,
   nodeDetailRoute,
   nodeStacksRoute,
   nodeStackDetailRoute,
